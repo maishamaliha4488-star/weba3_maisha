@@ -1,123 +1,106 @@
 const express = require("express");
-const app = express();
 const cors = require("cors");
 const dotenv = require("dotenv");
 dotenv.config();
-const userService = require("./user-service.js");
+
 const jwt = require("jsonwebtoken");
 const passport = require("passport");
-const passportJWT = require("passport-jwt");
+const { Strategy: JwtStrategy, ExtractJwt } = require("passport-jwt");
 
-const HTTP_PORT = process.env.PORT || 8080;
+const userService = require("./user-service.js");
+
+const app = express();
+const PORT = process.env.PORT || 8080;
 
 app.use(express.json());
 app.use(cors());
 
-let ExtractJwt = passportJWT.ExtractJwt;
-let JwtStrategy = passportJWT.Strategy;
 
-let jwtOptions = {
-  jwtFromRequest: ExtractJwt.fromAuthHeaderWithScheme("jwt"),
-  secretOrKey: process.env.JWT_SECRET,
+const jwtConfig = {
+    jwtFromRequest: ExtractJwt.fromAuthHeaderWithScheme("jwt"),
+    secretOrKey: process.env.JWT_SECRET
 };
 
-let strategy = new JwtStrategy(jwtOptions, function (jwt_payload, next) {
-  console.log("payload received", jwt_payload);
+passport.use(new JwtStrategy(jwtConfig, (payload, done) => {
 
-  if (jwt_payload) {
-    next(null, {
-      _id: jwt_payload._id,
-      userName: jwt_payload.userName,
+    if (!payload) {
+        return done(null, false);
+    }
+
+    // attach only what is needed
+    return done(null, {
+        id: payload.id,
+        userName: payload.userName
     });
-  } else {
-    next(null, false);
-  }
-});
+}));
 
-passport.use(strategy);
 app.use(passport.initialize());
 
+function createToken(user) {
+
+    const body = {
+        id: user._id,
+        userName: user.userName
+    };
+
+    return jwt.sign(body, jwtConfig.secretOrKey);
+}
+
+
 app.post("/api/user/register", (req, res) => {
-  userService
-    .registerUser(req.body)
-    .then((msg) => {
-      res.json({ message: msg });
-    })
-    .catch((msg) => {
-      res.status(422).json({ message: msg });
-    });
+
+    userService.registerUser(req.body)
+        .then(msg => res.json({ message: msg }))
+        .catch(err => res.status(422).json({ message: err }));
 });
+
 
 app.post("/api/user/login", (req, res) => {
-  userService
-    .checkUser(req.body)
-    .then((user) => {
-      let payload = {
-        _id: user._id,
-        userName: user.userName,
-      };
 
-      let token = jwt.sign(payload, jwtOptions.secretOrKey);
-      res.json({ message: "login successful", token: token });
-    })
-    .catch((msg) => {
-      res.status(422).json({ message: msg });
-    });
+    userService.checkUser(req.body)
+        .then(user => {
+            const token = createToken(user);
+
+            res.json({
+                message: "login successful",
+                token: token
+            });
+        })
+        .catch(err => res.status(422).json({ message: err }));
 });
 
-app.get(
-  "/api/user/favourites",
-  passport.authenticate("jwt", { session: false }),
-  (req, res) => {
-    userService
-      .getFavourites(req.user._id)
-      .then((data) => {
-        res.json(data);
-      })
-      .catch((msg) => {
-        res.status(422).json({ error: msg });
-      });
-  }
-);
 
-app.put(
-  "/api/user/favourites/:id",
-  passport.authenticate("jwt", { session: false }),
-  (req, res) => {
-    userService
-      .addFavourite(req.user._id, req.params.id)
-      .then((data) => {
-        res.json(data);
-      })
-      .catch((msg) => {
-        res.status(422).json({ error: msg });
-      });
-  }
-);
+const auth = passport.authenticate("jwt", { session: false });
 
-app.delete(
-  "/api/user/favourites/:id",
-  passport.authenticate("jwt", { session: false }),
-  (req, res) => {
-    userService
-      .removeFavourite(req.user._id, req.params.id)
-      .then((data) => {
-        res.json(data);
-      })
-      .catch((msg) => {
-        res.status(422).json({ error: msg });
-      });
-  }
-);
+app.get("/api/user/favourites", auth, (req, res) => {
 
-userService
-  .connect()
-  .then(() => {
-    app.listen(HTTP_PORT, () => {
-      console.log("API listening on: " + HTTP_PORT);
+    userService.getFavourites(req.user.id)
+        .then(data => res.json(data))
+        .catch(err => res.status(422).json({ error: err }));
+});
+
+
+app.put("/api/user/favourites/:fav", auth, (req, res) => {
+
+    userService.addFavourite(req.user.id, req.params.fav)
+        .then(data => res.json(data))
+        .catch(err => res.status(422).json({ error: err }));
+});
+
+
+app.delete("/api/user/favourites/:fav", auth, (req, res) => {
+
+    userService.removeFavourite(req.user.id, req.params.fav)
+        .then(data => res.json(data))
+        .catch(err => res.status(422).json({ error: err }));
+});
+
+
+userService.connect()
+    .then(() => {
+        app.listen(PORT, () => console.log(`API running on port ${PORT}`));
+    })
+    .catch(err => {
+        console.log("Error starting server: " + err);
+        process.exit(1);
     });
-  })
-  .catch((err) => {
-    console.log("unable to start the server: " + err);
-    process.exit();
-  });
